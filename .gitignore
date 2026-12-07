@@ -43,3 +43,5 @@ Supabase.txt
 # TypeScript
 *.tsbuildinfo
 next-env.d.ts
+
+.vercel
