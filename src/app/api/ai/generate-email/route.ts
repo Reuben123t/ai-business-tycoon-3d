@@ -1,21 +1,16 @@
 import { NextResponse } from 'next/server';
 import { generateEmailWithAi, resolveAiConfig } from '@/lib/ai/providers';
 import { getGameById, insertEmails } from '@/lib/db/store';
+import { parseBoundedNumber, parseJsonObject } from '@/lib/http';
 import { isValidBusinessType } from '@/lib/sim/catalog';
 import { sanitizeTextField } from '@/lib/sim/economy';
 import { generateFallbackEmail } from '@/lib/sim/emails';
 import type { BusinessTypeId } from '@/lib/sim/types';
 
 export async function POST(request: Request) {
-  let body: Record<string, unknown>;
-  try {
-    body = (await request.json()) as Record<string, unknown>;
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: 'INVALID_JSON', message: 'Request body must be valid JSON.' },
-      { status: 400 }
-    );
-  }
+  const parsedBody = await parseJsonObject(request);
+  if (!parsedBody.ok) return parsedBody.response;
+  const body = parsedBody.data;
 
   const gameId =
     typeof body.gameId === 'string' && body.gameId.trim()
@@ -44,12 +39,14 @@ export async function POST(request: Request) {
 
     const businessLevel = storedGame
       ? storedGame.businessLevel
-      : Math.max(1, Number(body.businessLevel) || 1);
+      : parseBoundedNumber(body.businessLevel, 1, 1, 10000, 'floor');
 
-    const cash = storedGame ? storedGame.cash : Number(body.cash ?? 1000);
+    const cash = storedGame
+      ? storedGame.cash
+      : parseBoundedNumber(body.cash, 1000, 0, 1e14, 'none');
     const reputation = storedGame
       ? storedGame.reputation
-      : Number(body.reputation ?? 50);
+      : parseBoundedNumber(body.reputation, 50, 0, 100, 'round');
 
     const promptContext =
       typeof body.promptContext === 'string' ? body.promptContext : undefined;

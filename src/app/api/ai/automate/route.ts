@@ -8,6 +8,7 @@ import {
   saveGame,
   withGameLock,
 } from '@/lib/db/store';
+import { parseBoundedNumber, parseJsonObject } from '@/lib/http';
 import { isValidBusinessType } from '@/lib/sim/catalog';
 import {
   createInitialGameState,
@@ -18,6 +19,7 @@ import {
   applyEmailAction,
   executeAutomationWorkAction,
   runDeterministicAutomation,
+  sanitizeEmailsForAutomation,
 } from '@/lib/sim/emails';
 import type {
   AutomationEmailDecision,
@@ -25,7 +27,6 @@ import type {
   AutomationPolicy,
   AutomationWorkAction,
   EmailActionOption,
-  EmailRecord,
 } from '@/lib/sim/types';
 
 function parsePolicy(raw: unknown): AutomationPolicy {
@@ -36,15 +37,9 @@ function parsePolicy(raw: unknown): AutomationPolicy {
 }
 
 export async function POST(request: Request) {
-  let body: Record<string, unknown>;
-  try {
-    body = (await request.json()) as Record<string, unknown>;
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: 'INVALID_JSON', message: 'Request body must be valid JSON.' },
-      { status: 400 }
-    );
-  }
+  const parsedBody = await parseJsonObject(request);
+  if (!parsedBody.ok) return parsedBody.response;
+  const body = parsedBody.data;
 
   const gameId =
     typeof body.gameId === 'string' && body.gameId.trim()
@@ -84,13 +79,9 @@ export async function POST(request: Request) {
         'Venture Corp',
         80
       );
-      const cash = Number.isFinite(Number(body.cash)) ? Number(body.cash) : 1000;
-      const reputation = Number.isFinite(Number(body.reputation))
-        ? Number(body.reputation)
-        : 50;
-      const unreadEmails = Array.isArray(body.unreadEmails)
-        ? (body.unreadEmails as EmailRecord[])
-        : [];
+      const cash = parseBoundedNumber(body.cash, 1000, 0, 1e14, 'none');
+      const reputation = parseBoundedNumber(body.reputation, 50, 0, 100, 'round');
+      const unreadEmails = sanitizeEmailsForAutomation(body.unreadEmails);
 
       if (aiConfig.ok) {
         const aiRes = await automateWithAi({

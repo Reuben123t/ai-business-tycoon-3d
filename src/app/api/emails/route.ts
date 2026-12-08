@@ -4,6 +4,7 @@ import {
   insertEmails,
   listEmailsByGame,
 } from '@/lib/db/store';
+import { parseJsonObject } from '@/lib/http';
 import { createOutboundAndReplyEmails } from '@/lib/sim/emails';
 
 export async function GET(request: Request) {
@@ -45,15 +46,9 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  let body: Record<string, unknown>;
-  try {
-    body = (await request.json()) as Record<string, unknown>;
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: 'INVALID_JSON', message: 'Request body must be valid JSON.' },
-      { status: 400 }
-    );
-  }
+  const parsedBody = await parseJsonObject(request);
+  if (!parsedBody.ok) return parsedBody.response;
+  const body = parsedBody.data;
 
   const gameId = typeof body.gameId === 'string' ? body.gameId.trim() : '';
   const recipient = typeof body.recipient === 'string' ? body.recipient.trim() : '';

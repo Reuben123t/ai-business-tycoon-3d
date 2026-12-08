@@ -1,19 +1,14 @@
 import { NextResponse } from 'next/server';
 import { createGameRecord } from '@/lib/db/store';
+import { parseJsonObject } from '@/lib/http';
 import { isValidBusinessType } from '@/lib/sim/catalog';
 import { createInitialGameState } from '@/lib/sim/economy';
 import { createStarterEmailsForGame } from '@/lib/sim/emails';
 
 export async function POST(request: Request) {
-  let body: Record<string, unknown>;
-  try {
-    body = (await request.json()) as Record<string, unknown>;
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: 'INVALID_JSON', message: 'Request body must be valid JSON.' },
-      { status: 400 }
-    );
-  }
+  const parsedBody = await parseJsonObject(request);
+  if (!parsedBody.ok) return parsedBody.response;
+  const body = parsedBody.data;
 
   const businessType = body.businessType;
   if (!isValidBusinessType(businessType)) {

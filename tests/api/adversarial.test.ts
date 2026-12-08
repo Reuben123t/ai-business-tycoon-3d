@@ -703,5 +703,120 @@ describe('Adversarial & Boundary Probes', () => {
       expect(okRes.status).toBe(200);
       expect(fetchSpy).toHaveBeenCalledTimes(1);
     });
+
+    it('handles NaN/Infinity numeric fields in POST /api/ai/generate-email fallback without 500 or Infinity cashDelta', async () => {
+      const rawPayloads = [
+        JSON.stringify({
+          businessType: 'software',
+          cash: 'not-a-number',
+          allowFallback: true,
+        }),
+        '{"businessType":"software","businessLevel":1e309,"allowFallback":true}',
+        JSON.stringify({
+          businessType: 'software',
+          businessLevel: 1e308,
+          allowFallback: true,
+        }),
+        JSON.stringify({
+          businessType: 'software',
+          reputation: 'NaN',
+          allowFallback: true,
+        }),
+      ];
+
+      for (const rawBody of rawPayloads) {
+        const res = await aiGenerateEmailPost(
+          new Request('http://localhost/api/ai/generate-email', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: rawBody,
+          })
+        );
+        expect(res.status).not.toBe(500);
+        expect([200, 400]).toContain(res.status);
+        if (res.status === 200) {
+          const json = await res.json();
+          expect(json.ok).toBe(true);
+          expect(json.email.sender).toBeTruthy();
+          expect(json.email.actionOptions.length).toBeGreaterThan(0);
+          for (const opt of json.email.actionOptions) {
+            expect(typeof opt.cashDelta).toBe('number');
+            expect(Number.isFinite(opt.cashDelta)).toBe(true);
+            expect(opt.label).not.toContain('Infinity');
+            expect(opt.label).not.toContain('NaN');
+          }
+        }
+      }
+    });
+
+    it('handles malformed unreadEmails entries in stateless POST /api/ai/automate without 500', async () => {
+      const malformedLists: unknown[][] = [
+        [null],
+        [{}],
+        [{ id: '1', direction: 'inbound', status: 'unread' }],
+      ];
+
+      for (const unreadEmails of malformedLists) {
+        const res = await aiAutomatePost(
+          makeJsonRequest('http://localhost/api/ai/automate', 'POST', {
+            businessType: 'software',
+            allowFallback: true,
+            unreadEmails,
+          })
+        );
+        expect(res.status).not.toBe(500);
+        expect([200, 400]).toContain(res.status);
+      }
+    });
+
+    it('rejects non-object JSON bodies (null, [], "hello") with 400 INVALID_JSON across all 8 JSON POST/PATCH routes', async () => {
+      const createRes = await gameCreatePost(
+        makeJsonRequest('http://localhost/api/game', 'POST', {
+          businessType: 'software',
+        })
+      );
+      expect(createRes.status).toBe(201);
+      const created = await createRes.json();
+      const gameId = created.game.id as string;
+      const emailId = created.emails[0].id as string;
+
+      const rawNonObjects = ['null', '[]', '"hello"'];
+
+      for (const rawBody of rawNonObjects) {
+        const makeRawReq = (url: string, method: 'POST' | 'PATCH') =>
+          new Request(url, {
+            method,
+            headers: { 'Content-Type': 'application/json' },
+            body: rawBody,
+          });
+
+        const responses = await Promise.all([
+          gameCreatePost(makeRawReq('http://localhost/api/game', 'POST')),
+          gamePatch(makeRawReq(`http://localhost/api/game/${gameId}`, 'PATCH'), {
+            params: Promise.resolve({ id: gameId }),
+          }),
+          emailsPost(makeRawReq('http://localhost/api/emails', 'POST')),
+          emailPatch(makeRawReq(`http://localhost/api/emails/${emailId}`, 'PATCH'), {
+            params: Promise.resolve({ id: emailId }),
+          }),
+          emailActPost(
+            makeRawReq(`http://localhost/api/emails/${emailId}/act`, 'POST'),
+            { params: Promise.resolve({ id: emailId }) }
+          ),
+          leaderboardPost(makeRawReq('http://localhost/api/leaderboard', 'POST')),
+          aiGenerateEmailPost(
+            makeRawReq('http://localhost/api/ai/generate-email', 'POST')
+          ),
+          aiAutomatePost(makeRawReq('http://localhost/api/ai/automate', 'POST')),
+        ]);
+
+        for (const res of responses) {
+          expect(res.status, `Expected 400 for body ${rawBody}`).toBe(400);
+          const json = await res.json();
+          expect(json.ok).toBe(false);
+          expect(json.error).toBe('INVALID_JSON');
+        }
+      }
+    });
   });
 });

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { markEmailRead } from '@/lib/db/store';
+import { parseJsonObject } from '@/lib/http';
 
 export async function PATCH(
   request: Request,
@@ -7,15 +8,9 @@ export async function PATCH(
 ) {
   const { id } = await context.params;
 
-  let body: Record<string, unknown>;
-  try {
-    body = (await request.json()) as Record<string, unknown>;
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: 'INVALID_JSON', message: 'Request body must be valid JSON.' },
-      { status: 400 }
-    );
-  }
+  const parsedBody = await parseJsonObject(request);
+  if (!parsedBody.ok) return parsedBody.response;
+  const body = parsedBody.data;
 
   if (body.status !== 'read') {
     return NextResponse.json(

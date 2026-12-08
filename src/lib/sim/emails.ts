@@ -215,6 +215,81 @@ export function createOutboundAndReplyEmails(
   return { outboundEmail, replyEmail };
 }
 
+export function sanitizeEmailsForAutomation(raw: unknown): EmailRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const validDirections = new Set(['inbound', 'outbound']);
+  const validStatuses = new Set(['unread', 'read', 'acted', 'sent']);
+  const validCategories = new Set([
+    'opportunity',
+    'client',
+    'crisis',
+    'market',
+    'operations',
+    'player',
+  ]);
+
+  const sanitized: EmailRecord[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    if (typeof obj.id !== 'string' || !obj.id.trim()) continue;
+    if (typeof obj.direction !== 'string' || !validDirections.has(obj.direction)) continue;
+    if (typeof obj.status !== 'string' || !validStatuses.has(obj.status)) continue;
+    if (!Array.isArray(obj.actionOptions)) continue;
+
+    const cleanOptions: EmailActionOption[] = [];
+    for (const rawOpt of obj.actionOptions) {
+      if (!rawOpt || typeof rawOpt !== 'object' || Array.isArray(rawOpt)) continue;
+      const opt = rawOpt as Record<string, unknown>;
+      if (typeof opt.id !== 'string' || !opt.id.trim()) continue;
+      if (typeof opt.cashDelta !== 'number' || !Number.isFinite(opt.cashDelta)) continue;
+      if (
+        typeof opt.reputationDelta !== 'number' ||
+        !Number.isFinite(opt.reputationDelta)
+      ) {
+        continue;
+      }
+      cleanOptions.push({
+        id: opt.id.trim(),
+        label:
+          typeof opt.label === 'string' && opt.label.trim()
+            ? opt.label
+            : opt.id.trim(),
+        cashDelta: opt.cashDelta,
+        reputationDelta: opt.reputationDelta,
+        summary: typeof opt.summary === 'string' ? opt.summary : '',
+        ...(typeof opt.requiresFunds === 'boolean'
+          ? { requiresFunds: opt.requiresFunds }
+          : {}),
+      });
+    }
+
+    const category =
+      typeof obj.category === 'string' && validCategories.has(obj.category)
+        ? (obj.category as EmailCategory)
+        : 'opportunity';
+
+    sanitized.push({
+      id: obj.id.trim(),
+      gameId: typeof obj.gameId === 'string' ? obj.gameId : 'stateless',
+      sender: typeof obj.sender === 'string' ? obj.sender : 'partner@market.example',
+      recipient: typeof obj.recipient === 'string' ? obj.recipient : 'founder@venture.tycoon.local',
+      subject: typeof obj.subject === 'string' ? obj.subject : 'Business Briefing',
+      body: typeof obj.body === 'string' ? obj.body : '',
+      direction: obj.direction as EmailRecord['direction'],
+      category,
+      status: obj.status as EmailRecord['status'],
+      actionOptions: cleanOptions,
+      chosenAction: typeof obj.chosenAction === 'string' ? obj.chosenAction : null,
+      aiGenerated: Boolean(obj.aiGenerated),
+      createdAt:
+        typeof obj.createdAt === 'string' ? obj.createdAt : new Date().toISOString(),
+      actedAt: typeof obj.actedAt === 'string' ? obj.actedAt : null,
+    });
+  }
+  return sanitized;
+}
+
 export function generateFallbackEmail(input: {
   gameId?: string;
   businessType: BusinessTypeId;
@@ -227,7 +302,16 @@ export function generateFallbackEmail(input: {
   const def = getBusinessDefinition(input.businessType);
   const safeBusinessName = sanitizeTextField(input.businessName, 'Venture Corp', 80);
   const recipient = makeCompanyEmailAddress(safeBusinessName);
-  const levelScale = 1 + Math.max(0, input.businessLevel - 1) * 0.25;
+  const safeLevel = Number.isFinite(input.businessLevel)
+    ? Math.max(1, Math.min(10000, Math.floor(input.businessLevel)))
+    : 1;
+  const safeCash = Number.isFinite(input.cash)
+    ? Math.max(0, Math.min(1e14, input.cash))
+    : 1000;
+  const safeReputation = Number.isFinite(input.reputation)
+    ? Math.max(0, Math.min(100, Math.round(input.reputation)))
+    : 50;
+  const levelScale = 1 + Math.max(0, safeLevel - 1) * 0.25;
   const contextNote = input.promptContext?.trim()
     ? ` Context focus: ${sanitizeTextField(input.promptContext, '', 120)}.`
     : '';
@@ -288,9 +372,9 @@ export function generateFallbackEmail(input: {
   ];
 
   const seed = Math.abs(
-    Math.floor(input.cash + input.reputation + input.businessLevel * 7)
+    Math.floor(safeCash + safeReputation + safeLevel * 7)
   );
-  const chosen = templates[seed % templates.length];
+  const chosen = templates[seed % templates.length] ?? templates[0];
 
   return {
     id: crypto.randomUUID(),
@@ -319,10 +403,11 @@ export function runDeterministicAutomation(params: {
   workAction: AutomationWorkAction;
 } {
   const { game, unreadEmails, policy } = params;
-  let simulatedCash = game.cash;
+  const safeEmails = sanitizeEmailsForAutomation(unreadEmails);
+  let simulatedCash = Number.isFinite(game.cash) ? game.cash : 1000;
   const decisions: AutomationEmailDecision[] = [];
 
-  for (const email of unreadEmails) {
+  for (const email of safeEmails) {
     if (email.direction !== 'inbound' || email.status === 'acted') continue;
     const affordable = email.actionOptions.filter((opt) => {
       if (opt.cashDelta < 0 && opt.requiresFunds === true) {

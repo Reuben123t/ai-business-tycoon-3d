@@ -2,6 +2,7 @@ import net from 'node:net';
 import crypto from 'node:crypto';
 import { getBusinessDefinition } from '../sim/catalog';
 import { sanitizeTextField } from '../sim/economy';
+import { sanitizeEmailsForAutomation } from '../sim/emails';
 import {
   INSTRUMENT_IDS,
   UPGRADE_TRACKS,
@@ -659,7 +660,8 @@ export async function automateWithAi(params: {
     }
   | AiCallFailure
 > {
-  const emailSummary = params.unreadEmails.map((e) => ({
+  const safeEmails = sanitizeEmailsForAutomation(params.unreadEmails);
+  const emailSummary = safeEmails.map((e) => ({
     emailId: e.id,
     subject: e.subject,
     category: e.category,
@@ -708,7 +710,7 @@ Unread emails: ${JSON.stringify(emailSummary)}`;
     };
   }
 
-  const emailMap = new Map(params.unreadEmails.map((e) => [e.id, e]));
+  const emailMap = new Map(safeEmails.map((e) => [e.id, e]));
   const rawDecisions = Array.isArray(parsed.decisions) ? parsed.decisions : [];
   const decisions: AutomationEmailDecision[] = [];
 
